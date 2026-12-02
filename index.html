@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#70c5ce">
+<title>Flappy Bird</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #222;
+    touch-action: none;          /* запрет скролла/зума */
+    user-select: none;
+    -webkit-user-select: none;
+    overscroll-behavior: none;
+  }
+  #game {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    touch-action: none;
+  }
+  /* Подсказка для iOS safe-area */
+  body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+// --- Адаптивный размер (с учётом DPR для чёткости) ---
+let W, H, DPR;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width  = W * DPR;
+  canvas.height = H * DPR;
+  canvas.style.width  = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // Масштабируем игровые константы под экран
+  PIPE_GAP    = Math.max(140, H * 0.26);
+  PIPE_WIDTH  = Math.max(55, W * 0.16);
+  PIPE_SPEED  = Math.max(2, W * 0.006);
+  GRAVITY     = H * 0.0009;
+  JUMP        = -H * 0.016;
+  GROUND_H    = Math.max(40, H * 0.07);
+  if (bird) { bird.r = Math.max(12, W * 0.045); }
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+
+// --- Настройки ---
+let GRAVITY = 0.45, JUMP = -7.5, PIPE_WIDTH = 60, PIPE_GAP = 160,
+    PIPE_SPEED = 2.5, GROUND_H = 40;
+const PIPE_INTERVAL = 100;
+
+// --- Состояние ---
+let bird, pipes, frames, score, gameOver, started;
+let best = parseInt(localStorage.getItem('flappyBest') || '0', 10);
+
+function reset() {
+  bird = { x: W * 0.22, y: H / 2, vy: 0, r: Math.max(12, W * 0.045), rot: 0 };
+  pipes = [];
+  frames = 0;
+  score = 0;
+  gameOver = false;
+  started = false;
+}
+
+// --- Управление (тап в любом месте) ---
+function flap() {
+  if (gameOver) { reset(); return; }
+  if (!started) started = true;
+  bird.vy = JUMP;
+}
+document.addEventListener('touchstart', e => { e.preventDefault(); flap(); }, { passive: false });
+document.addEventListener('mousedown', e => { e.preventDefault(); flap(); });
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); flap(); }
+});
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// --- Логика ---
+function spawnPipe() {
+  const margin = H * 0.08;
+  const topH = margin + Math.random() * (H - PIPE_GAP - margin * 2 - GROUND_H);
+  pipes.push({ x: W, top: topH, passed: false });
+}
+
+function update() {
+  if (!started || gameOver) return;
+  frames++;
+
+  bird.vy += GRAVITY;
+  bird.y  += bird.vy;
+  bird.rot = Math.min(Math.max(bird.vy * 0.06, -0.5), 1.2);
+
+  // Земля / потолок
+  if (bird.y + bird.r > H - GROUND_H) { bird.y = H - GROUND_H - bird.r; gameOver = true; }
+  if (bird.y - bird.r < 0) { bird.y = bird.r; bird.vy = 0; }
+
+  if (frames % PIPE_INTERVAL === 0) spawnPipe();
+
+  for (const p of pipes) {
+    p.x -= PIPE_SPEED;
+    if (
+      bird.x + bird.r > p.x &&
+      bird.x - bird.r < p.x + PIPE_WIDTH &&
+      (bird.y - bird.r < p.top || bird.y + bird.r > p.top + PIPE_GAP)
+    ) gameOver = true;
+
+    if (!p.passed && p.x + PIPE_WIDTH < bird.x) {
+      p.passed = true;
+      score++;
+      if (score > best) { best = score; localStorage.setItem('flappyBest', best); }
+    }
+  }
+  pipes = pipes.filter(p => p.x + PIPE_WIDTH > -20);
+}
+
+// --- Рисование ---
+function draw() {
+  // Небо
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#70c5ce');
+  sky.addColorStop(1, '#b8e6e1');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  // Облака
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  for (let i = 0; i < 3; i++) {
+    const cx = (frames * 0.3 + i * W * 0.4) % (W + 100) - 50;
+    const cy = H * 0.12 + i * H * 0.08;
+    const s = W * 0.06;
+    ctx.beginPath();
+    ctx.arc(cx, cy, s, 0, Math.PI*2);
+    ctx.arc(cx + s, cy + s*0.2, s*0.8, 0, Math.PI*2);
+    ctx.arc(cx - s, cy + s*0.2, s*0.8, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  // Трубы
+  for (const p of pipes) {
+    const capH = Math.max(20, H * 0.035);
+    const capOver = Math.max(4, W * 0.012);
+    ctx.fillStyle = '#5cb85c';
+    ctx.strokeStyle = '#2e7d32';
+    ctx.lineWidth = 3;
+
+    // Верх
+    ctx.fillRect(p.x, 0, PIPE_WIDTH, p.top - capH);
+    ctx.strokeRect(p.x, -5, PIPE_WIDTH, p.top - capH + 5);
+    ctx.fillRect(p.x - capOver, p.top - capH, PIPE_WIDTH + capOver*2, capH);
+    ctx.strokeRect(p.x - capOver, p.top - capH, PIPE_WIDTH + capOver*2, capH);
+
+    // Низ
+    const botY = p.top + PIPE_GAP;
+    ctx.fillRect(p.x, botY + capH, PIPE_WIDTH, H - botY - capH - GROUND_H);
+    ctx.strokeRect(p.x, botY + capH, PIPE_WIDTH, H - botY - capH - GROUND_H);
+    ctx.fillRect(p.x - capOver, botY, PIPE_WIDTH + capOver*2, capH);
+    ctx.strokeRect(p.x - capOver, botY, PIPE_WIDTH + capOver*2, capH);
+  }
+
+  // Земля
+  ctx.fillStyle = '#ded895';
+  ctx.fillRect(0, H - GROUND_H, W, GROUND_H);
+  ctx.fillStyle = '#c9c373';
+  ctx.fillRect(0, H - GROUND_H, W, Math.max(5, GROUND_H*0.15));
+
+  // Птица
+  ctx.save();
+  ctx.translate(bird.x, bird.y);
+  ctx.rotate(bird.rot);
+  const r = bird.r;
+  ctx.fillStyle = '#f7d51d';
+  ctx.strokeStyle = '#c9a800';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r + 4, r, 0, 0, Math.PI*2);
+  ctx.fill(); ctx.stroke();
+  // Крыло
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.ellipse(-r*0.2, r*0.15, r*0.6, r*0.4, -0.3, 0, Math.PI*2);
+  ctx.fill(); ctx.stroke();
+  // Глаз
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(r*0.45, -r*0.35, r*0.35, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#000';
+  ctx.beginPath(); ctx.arc(r*0.5, -r*0.35, r*0.14, 0, Math.PI*2); ctx.fill();
+  // Клюв
+  ctx.fillStyle = '#ff8c00';
+  ctx.beginPath();
+  ctx.moveTo(r*0.7, 0);
+  ctx.lineTo(r*1.3, r*0.15);
+  ctx.lineTo(r*0.7, r*0.45);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Счёт
+  ctx.fillStyle = '#fff';
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 4;
+  ctx.font = `bold ${Math.max(32, H*0.06)}px Arial`;
+  ctx.textAlign = 'center';
+  ctx.strokeText(score, W/2, H*0.1);
+  ctx.fillText(score, W/2, H*0.1);
+
+  // Старт
+  if (!started && !gameOver) {
+    const bw = Math.min(W*0.85, 420);
+    const bh = Math.min(H*0.35, 200);
+    const bx = (W - bw)/2, by = (H - bh)/2;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.font = `bold ${Math.max(22, H*0.035)}px Arial`;
+    ctx.fillText('Flappy Bird', W/2, by + bh*0.28);
+    ctx.font = `${Math.max(15, H*0.024)}px Arial`;
+    ctx.fillText('Тапни, чтобы прыгнуть', W/2, by + bh*0.52);
+    ctx.fillText('Не задень трубы!', W/2, by + bh*0.72);
+    ctx.font = `${Math.max(13, H*0.02)}px Arial`;
+    ctx.fillText('Рекорд: ' + best, W/2, by + bh*0.9);
+  }
+
+  // Game Over
+  if (gameOver) {
+    const bw = Math.min(W*0.85, 420);
+    const bh = Math.min(H*0.4, 240);
+    const bx = (W - bw)/2, by = (H - bh)/2;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = '#ff5555';
+    ctx.textAlign = 'center';
+    ctx.font = `bold ${Math.max(24, H*0.04)}px Arial`;
+    ctx.fillText('Game Over', W/2, by + bh*0.24);
+    ctx.fillStyle = '#fff';
+    ctx.font = `${Math.max(18, H*0.028)}px Arial`;
+    ctx.fillText('Счёт: ' + score, W/2, by + bh*0.5);
+    ctx.fillText('Рекорд: ' + best, W/2, by + bh*0.66);
+    ctx.font = `${Math.max(14, H*0.022)}px Arial`;
+    ctx.fillText('Тапни, чтобы играть снова', W/2, by + bh*0.86);
+  }
+}
+
+// --- Цикл ---
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// --- Старт ---
+resize();
+reset();
+loop();
+</script>
+</body>
+</html>
